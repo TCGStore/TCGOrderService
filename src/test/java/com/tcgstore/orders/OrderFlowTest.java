@@ -130,9 +130,9 @@ class OrderFlowTest {
 
 		assertThat(awaitStatus(order.getId(), Status.CONFIRMED)).isEqualTo(Status.CONFIRMED);
 		assertThat(eventsFor("order.confirmed", order.getId())).hasSize(1);
-		assertThat(eventsFor("order.created", order.getId())).first()
-			.extracting(OutboxEventEntity::getPublishedAt)
-			.isNotNull();
+		// The test sends stock.reserved itself, so the order can be confirmed before the relay's
+		// next poll (orders.outbox.poll-interval) publishes order.created: wait for it.
+		assertThat(awaitPublished("order.created", order.getId())).isNotNull();
 	}
 
 	@Test
@@ -210,6 +210,16 @@ class OrderFlowTest {
 			status = orders.getOrder(userId, orderId).getStatus();
 		}
 		return status;
+	}
+
+	private Instant awaitPublished(String routingKey, String orderId) throws InterruptedException {
+		Instant deadline = Instant.now().plus(Duration.ofSeconds(10));
+		Instant publishedAt = eventsFor(routingKey, orderId).getFirst().getPublishedAt();
+		while (publishedAt == null && Instant.now().isBefore(deadline)) {
+			Thread.sleep(100);
+			publishedAt = eventsFor(routingKey, orderId).getFirst().getPublishedAt();
+		}
+		return publishedAt;
 	}
 
 	private List<OutboxEventEntity> eventsFor(String routingKey, String orderId) {
